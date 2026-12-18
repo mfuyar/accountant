@@ -29,6 +29,23 @@ export function paymentBalance(record, costs = [], checks = [], invoices = [], e
     }
   }
   const result = record ? visit(record, record.costId == null, new Set()) : { paid: 0, checks: [] }
+  // A fully settled group also settles its supporting invoice costs. Keep this
+  // inheritance outside visit: rolling it back into the parent would count the
+  // same combined check again for each child.
+  const ancestors = new Set(record?.costId ? [String(record.costId)] : [])
+  let parentId = record?.parentCostId
+  while (parentId != null && !ancestors.has(String(parentId))) {
+    ancestors.add(String(parentId))
+    const parent = costs.find((cost) => sameId(cost.costId, parentId))
+    if (!parent) break
+    const parentBalance = visit(parent, false, new Set())
+    if (cents(parent.amount) > 0 && parentBalance.paid >= cents(parent.amount)) {
+      result.paid = Math.max(result.paid, cents(record.amount))
+      result.checks.push(...parentBalance.checks)
+      break
+    }
+    parentId = parent.parentCostId
+  }
   const total = cents(record?.amount)
   const difference = total - result.paid
   return {

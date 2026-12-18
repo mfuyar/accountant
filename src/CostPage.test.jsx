@@ -757,6 +757,7 @@ describe('CostPage invoice extraction', () => {
     />)
 
     fireEvent.change(screen.getByLabelText('Cost name'), { target: { value: 'Plumbing payment' } })
+    fireEvent.change(screen.getByLabelText('Vendor or payee'), { target: { value: 'Rushin Plumbing LLC' } })
     fireEvent.change(screen.getByLabelText('Cost amount'), { target: { value: '250' } })
     fireEvent.change(screen.getByLabelText('Invoice date'), { target: { value: '2026-08-02' } })
     fireEvent.change(screen.getByLabelText('Payment method'), { target: { value: 'bofa_check' } })
@@ -764,7 +765,7 @@ describe('CostPage invoice extraction', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save & create check' }))
 
     await waitFor(() => expect(onCreateCheck).toHaveBeenCalledWith({
-      costId: 'saved-cost', payee: 'Plumbing payment', amount: 250, memo: 'Plumbing payment · Lot 2', mailingAddress: '', lot: 'Lot 2',
+      costId: 'saved-cost', payee: 'Rushin Plumbing LLC', amount: 250, memo: 'Plumbing payment · Lot 2', mailingAddress: '', lot: 'Lot 2',
       templateKey: 'bofa', accountLabel: 'Bank of America',
     }))
   })

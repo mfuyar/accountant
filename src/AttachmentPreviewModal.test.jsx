@@ -10,6 +10,32 @@ vi.mock('./lib/pdfPreview', () => ({
 import { loadPdfDocument, renderPdfPageToDataUrl } from './lib/pdfPreview'
 
 describe('AttachmentPreviewModal', () => {
+  it('switches among four invoice PDFs independently of their pages and downloads the selected file', async () => {
+    const attachments = [1, 2, 3, 4].map((number) => ({ name: `Maynor-${number}.pdf`, storagePath: `2/${number}.pdf`, lot: number <= 2 ? 'Lot 3' : 'Lot 4' }))
+    const onGetUrl = vi.fn(async (attachment) => `https://example.test/${attachment.name}`)
+    const onDownload = vi.fn()
+    loadPdfDocument.mockResolvedValue({ numPages: 2 })
+    renderPdfPageToDataUrl.mockImplementation(async (_pdf, page) => `data:image/png;base64,page${page}`)
+    render(<AttachmentPreviewModal attachment={attachments[0]} attachments={attachments} onGetUrl={onGetUrl} onDownload={onDownload} onClose={vi.fn()} />)
+
+    await screen.findByRole('img', { name: 'Maynor-1.pdf — page 1' })
+    expect(screen.getByText('Invoice 1 of 4')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Previous invoice' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }))
+    await screen.findByRole('img', { name: 'Maynor-1.pdf — page 2' })
+    fireEvent.click(screen.getByRole('button', { name: 'Next invoice' }))
+    await screen.findByRole('img', { name: 'Maynor-2.pdf — page 1' })
+    expect(screen.getByText('Invoice 2 of 4')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Select invoice file'), { target: { value: '3' } })
+    await screen.findByRole('img', { name: 'Maynor-4.pdf — page 1' })
+    expect(screen.getByRole('button', { name: 'Next invoice' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Download a copy' }))
+    expect(onDownload).toHaveBeenLastCalledWith(attachments[3])
+    fireEvent.click(screen.getByRole('button', { name: 'Previous invoice' }))
+    await screen.findByRole('img', { name: 'Maynor-3.pdf — page 1' })
+    expect(onGetUrl).toHaveBeenCalledWith(attachments[2])
+  })
+
   it('renders an attached PDF without loading a deferred preview module', async () => {
     const attachment = { name: 'Draw 10_2_2026.pdf', mimeType: 'application/pdf' }
     loadPdfDocument.mockResolvedValue({ numPages: 1 })

@@ -2512,6 +2512,70 @@ p.check-link-summary {
   white-space: nowrap;
 }
 
+.document-preview-selector {
+  display: grid;
+  gap: 8px;
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+.check-invoice-allocation {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid #c7d9f4;
+  border-radius: 12px;
+  background: #f7faff;
+}
+
+.check-lot-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+}
+
+.check-invoice-allocation ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.check-invoice-allocation li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #dbe5f2;
+}
+
+.check-invoice-allocation li div {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 220px;
+  overflow-wrap: anywhere;
+}
+
+.document-preview-selector label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.document-preview-selector select {
+  width: 100%;
+  min-width: 0;
+}
+
+.document-preview-selector .button-row {
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+
 .document-preview-body {
   display: flex;
   align-items: center;

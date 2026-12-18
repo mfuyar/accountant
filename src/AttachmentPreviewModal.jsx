@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { loadPdfDocument, renderPdfPageToDataUrl } from './lib/pdfPreview'
 
-function AttachmentPreviewModal({ attachment, onClose, onGetUrl, onDownload, paidWatermark = null }) {
+function AttachmentPreviewModal({ attachment: initialAttachment, attachments = [], onClose, onGetUrl, onDownload, paidWatermark = null }) {
+  const [documentIndex, setDocumentIndex] = useState(0)
+  const attachment = attachments[documentIndex] || initialAttachment
   const [url, setUrl] = useState('')
   const [pdf, setPdf] = useState(null)
   const [page, setPage] = useState(1)
@@ -82,6 +84,18 @@ function AttachmentPreviewModal({ attachment, onClose, onGetUrl, onDownload, pai
         <strong>{attachment.name}</strong>
         <button type="button" className="secondary-button" onClick={onClose}>Close</button>
       </div>
+      {attachments.length > 1 ? <div className="document-preview-selector">
+        <label>Invoice file
+          <select aria-label="Select invoice file" value={documentIndex} onChange={(event) => setDocumentIndex(Number(event.target.value))}>
+            {attachments.map((document, index) => <option key={document.documentId || document.storagePath || index} value={index}>{index + 1}. {document.name}{document.lot ? ` · ${document.lot}${document.unit ? ` / ${document.unit}` : ''}` : ''}</option>)}
+          </select>
+        </label>
+        <div className="button-row">
+          <button type="button" className="secondary-button" disabled={documentIndex === 0} onClick={() => setDocumentIndex((index) => index - 1)}>Previous invoice</button>
+          <span>Invoice {documentIndex + 1} of {attachments.length}</span>
+          <button type="button" className="secondary-button" disabled={documentIndex >= attachments.length - 1} onClick={() => setDocumentIndex((index) => index + 1)}>Next invoice</button>
+        </div>
+      </div> : null}
       <div className="document-preview-body">
         {error ? <div className="cost-empty-state" role="alert"><strong>Preview unavailable</strong><p>Refresh the page to try again, or download the original document below.</p></div> : null}
         {!url && !error ? <p>Loading preview…</p> : null}

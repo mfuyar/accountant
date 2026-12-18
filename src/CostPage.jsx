@@ -11,6 +11,7 @@ import { COST_SUBCATEGORIES, MAIN_COST_CATEGORIES, inferMainCostCategory, payerL
 import { currency } from './lib/currency'
 import { paymentBalance } from './lib/paymentBalance'
 import { safeCsvText } from './lib/csvSecurity'
+import { payeeFromCost } from './lib/checks'
 
 const phaseLabel = (phase) => ({
   development: 'Development',
@@ -1013,7 +1014,7 @@ function CostPage({ owners, developmentCosts, breakdownCosts = [], costVersions,
         const checkLot = costLot && costLot !== 'Shared' ? costLot : null
         onCreateCheck({
           costId: savedCost?.costId || editingCostId || null,
-          payee: analyzedAttachment?.vendor || costName.trim(),
+          payee: payeeFromCost(payload),
           amount: savedCost?.amount ?? totalCostAmount,
           memo: checkMemoForCost(costName.trim(), costDetails, analyzedAttachment, checkLot),
           mailingAddress: analyzedAttachment?.vendorMailingAddress || '',
@@ -1621,7 +1622,7 @@ function CostPage({ owners, developmentCosts, breakdownCosts = [], costVersions,
     const checkLot = allocations.length === 1 ? allocations[0].lot : null
     onCreateCheck({
       costId: cost.costId,
-      payee: analyzedAttachment?.vendor || cost.name,
+      payee: payeeFromCost(cost),
       amount: state.remaining,
       memo: checkMemoForCost(cost.name, cost.details, analyzedAttachment, checkLot),
       mailingAddress: analyzedAttachment?.vendorMailingAddress || '',

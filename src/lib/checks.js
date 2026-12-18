@@ -16,3 +16,22 @@ export const amountToCheckWords = (amount) => {
   const cents = normalized % 100
   return `${wholeNumberWords(dollars)} and ${String(cents).padStart(2, '0')}/100 Dollars`
 }
+
+const invoiceReference = /^(?:inv(?:oice)?|bill|statement)\.?\s*(?:(?:number|no)\.?\s*)?[#:.-]?\s*(?=[\w./-]*\d)[\w./-]+$/i
+
+export function isCheckPayee(value) {
+  const name = String(value ?? '').trim()
+  return /\p{L}/u.test(name) && !invoiceReference.test(name)
+}
+
+export function resolveCheckPayee(payee, vendor, memo) {
+  if (isCheckPayee(payee)) return payee.trim()
+  if (isCheckPayee(vendor)) return vendor.trim()
+  const [name, reference] = String(memo ?? '').split(/\s+[—–·-]\s+/, 2)
+  return isCheckPayee(name) && invoiceReference.test(reference?.trim() ?? '') ? name.trim() : ''
+}
+
+export function payeeFromCost(cost) {
+  const vendor = [cost?.vendorName, ...(cost?.attachments || []).map((attachment) => attachment.vendor)].find(isCheckPayee)
+  return vendor?.trim() || ''
+}

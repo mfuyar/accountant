@@ -175,6 +175,27 @@ describe('CheckPrinting', () => {
     expect(screen.getByRole('status')).toHaveTextContent('vendor mailing address was added from the invoice')
   })
 
+  it('fills the recorded vendor for a cost and refuses an invoice reference as the check payee', () => {
+    const onSaveCheck = vi.fn()
+    render(<CheckPrinting
+      project={{ id: 7, name: 'Tryon Rd' }}
+      costs={[{
+        costId: 'cost-86505', name: 'Capital Container — invoice 86505', vendorName: 'Capital Container',
+        amount: 4125, attachments: [{ name: 'Invoice 86505.pdf' }],
+      }]}
+      onSaveCheck={onSaveCheck}
+    />)
+
+    fireEvent.change(screen.getByLabelText('Check accounting attachment'), { target: { value: 'cost:cost-86505' } })
+    expect(screen.getByLabelText('Check payee')).toHaveValue('Capital Container')
+    expect(screen.getByLabelText('Check memo')).toHaveValue('Capital Container — invoice 86505')
+    fireEvent.change(screen.getByLabelText('Check number'), { target: { value: '189' } })
+    fireEvent.change(screen.getByLabelText('Check payee'), { target: { value: 'invoice 86505' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save check to register' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('Put the invoice reference in the memo.')
+    expect(onSaveCheck).not.toHaveBeenCalled()
+  })
+
   it('uses and saves company-wide vendor addresses for future envelopes', async () => {
     const onSaveVendorAddress = vi.fn().mockResolvedValue({ id: 8, name: 'Rushin Plumbing LLC', mailingAddress: 'PO Box 2314\nSmithfield, NC 27577' })
     render(<CheckPrinting
@@ -349,6 +370,22 @@ describe('CheckPrinting', () => {
     expect(screen.getByRole('button', { name: 'Reprint' })).toBeInTheDocument()
   })
 
+  it.each([
+    { vendorName: 'Capital Container', memo: 'Original invoice', expected: 'Capital Container' },
+    { vendorName: '', memo: 'Capital Container — invoice 86505', expected: 'Capital Container' },
+    { vendorName: '', memo: 'Container pickups in October', expected: '' },
+  ])('resolves the payee when editing a check with memo "$memo"', ({ vendorName, memo, expected }) => {
+    const check = { ...savedCheck, checkNumber: '189', status: 'printed', payee: 'invoice 86505', memo, costId: 'cost-86505' }
+    const cost = { costId: 'cost-86505', name: 'Capital Container — invoice 86505', vendorName, amount: 4125 }
+    const onUpdateCheck = vi.fn()
+    render(<CheckPrinting project={{ id: 7, name: 'Tryon Rd' }} checks={[check]} costs={[cost]} onUpdateCheck={onUpdateCheck} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    expect(screen.getByLabelText('Check payee')).toHaveValue(expected)
+    expect(screen.getByLabelText('Check memo')).toHaveValue(memo)
+    expect(onUpdateCheck).not.toHaveBeenCalled()
+  })
+
   it('allows a saved check number to be edited after warning the user', async () => {
     const onUpdateCheck = vi.fn().mockImplementation((id, updates) => Promise.resolve({ ...savedCheck, ...updates, id }))
     render(<CheckPrinting project={{ id: 7, name: 'Tryon Rd' }} checks={[savedCheck]} onUpdateCheck={onUpdateCheck} />)
@@ -385,8 +422,26 @@ describe('CheckPrinting', () => {
     await waitFor(() => expect(window.print).toHaveBeenCalled())
     expect(onUpdateStatus).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Confirm check printed' }))
-    await waitFor(() => expect(onUpdateStatus).toHaveBeenCalledWith(1, 'printed'))
+    await waitFor(() => expect(onUpdateStatus).toHaveBeenCalledWith(1, 'printed', 'voided'))
     await waitFor(() => expect(window.print).toHaveBeenCalled())
+  })
+
+  it('marks an existing draft as printed without opening the print dialog', async () => {
+    const printSpy = vi.fn()
+    vi.stubGlobal('print', printSpy)
+    const onUpdateStatus = vi.fn().mockResolvedValue({ ...savedCheck, status: 'printed' })
+    const { rerender } = render(<CheckPrinting project={{ id: 7 }} checks={[savedCheck]} onUpdateStatus={onUpdateStatus} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Mark as printed' }))
+    await waitFor(() => expect(onUpdateStatus).toHaveBeenCalledWith(1, 'printed', 'draft'))
+    expect(await screen.findByText('Check #1042 confirmed printed.')).toBeInTheDocument()
+    expect(printSpy).not.toHaveBeenCalled()
+    expect(screen.queryByLabelText('Printable check 1042')).not.toBeInTheDocument()
+
+    rerender(<CheckPrinting project={{ id: 7 }} checks={[{ ...savedCheck, status: 'printed' }]} onUpdateStatus={onUpdateStatus} />)
+    expect(screen.queryByRole('button', { name: 'Mark as printed' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Reprint' })).toBeInTheDocument()
+    vi.unstubAllGlobals()
   })
 
   it('prints the saved payee address on a 9 by 4 inch envelope', async () => {
@@ -840,6 +895,58 @@ describe('CheckPrinting', () => {
     expect(onOpenDocument).toHaveBeenCalledTimes(2)
   })
 
+  it('passes every attached invoice to the preview from the form and register', () => {
+    const onOpenDocument = vi.fn()
+    const attachments = [1, 2, 3, 4].map((number) => ({ name: `Maynor-${number}.pdf`, storagePath: `7/${number}.pdf` }))
+    render(<CheckPrinting
+      project={{ id: 7, name: 'Tryon Rd' }}
+      checks={[{ ...savedCheck, costId: 'maynor' }]}
+      costs={[{ costId: 'maynor', name: 'Maynor Service Company', amount: 63000, phase: 'construction', attachments }]}
+      onOpenDocument={onOpenDocument}
+    />)
+    fireEvent.change(screen.getByLabelText('Check accounting attachment'), { target: { value: 'cost:maynor' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Preview attached invoice (4)' }))
+    expect(onOpenDocument).toHaveBeenLastCalledWith(attachments[0], attachments)
+    fireEvent.click(screen.getByRole('button', { name: 'Preview invoice' }))
+    expect(onOpenDocument).toHaveBeenLastCalledWith(attachments[0], attachments)
+    expect(onOpenDocument).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows four separately assigned invoices and saves one combined check across two lots', async () => {
+    const onSaveCheck = vi.fn().mockResolvedValue({ ...savedCheck, costId: 'maynor', amount: 63000 })
+    const onOpenDocument = vi.fn()
+    const parent = { costId: 'maynor', name: 'Maynor Service Company', amount: 63000, lotAllocations: [{ lot: 'Lot 3', amount: 31500 }, { lot: 'Lot 4', amount: 31500 }] }
+    const children = ['3A', '3B', '4A', '4B'].map((unit, index) => ({ costId: `maynor-${unit}`, parentCostId: 'maynor', name: `Maynor — unit ${unit} — invoice ${index + 1}`, amount: 15750, lotAllocations: [{ lot: `Lot ${unit[0]}`, amount: 15750 }], attachments: [{ name: `${unit}.pdf`, storagePath: `7/${unit}.pdf` }] }))
+    render(<CheckPrinting project={{ id: 7, name: 'Tryon Rd' }} costs={[parent, ...children]} onSaveCheck={onSaveCheck} onOpenDocument={onOpenDocument} />)
+    fireEvent.change(screen.getByLabelText('Check accounting attachment'), { target: { value: 'cost:maynor' } })
+    expect(screen.getByLabelText('Check job lot')).toBeDisabled()
+    expect(screen.getByLabelText('Check job lot')).toHaveDisplayValue('Multiple lots — Lot 3 + Lot 4 (from invoices)')
+    const allocation = screen.getByRole('region', { name: 'Invoice and lot allocations' })
+    expect(allocation).toHaveTextContent('4 separate invoices · One combined check')
+    expect(allocation).toHaveTextContent('Lot 3: $31,500.00')
+    expect(allocation).toHaveTextContent('Lot 4: $31,500.00')
+    children.forEach((child) => expect(allocation).toHaveTextContent(child.name))
+    fireEvent.click(screen.getAllByRole('button', { name: 'View invoice' })[3])
+    expect(onOpenDocument).toHaveBeenLastCalledWith(children[3].attachments[0])
+    fireEvent.change(screen.getByLabelText('Check number'), { target: { value: '2040' } })
+    fireEvent.change(screen.getByLabelText('Check payee'), { target: { value: 'Maynor Service Company' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save check to register' }))
+    await waitFor(() => expect(onSaveCheck).toHaveBeenCalledWith(expect.objectContaining({ costId: 'maynor', amount: 63000, lot: null })))
+    expect(onSaveCheck).toHaveBeenCalledTimes(1)
+  })
+
+  it('finds a combined check under both allocated lots and shows its lot totals', () => {
+    const parent = { costId: 'maynor', name: 'Maynor Service Company', amount: 63000, lotAllocations: [{ lot: 'Lot 3', amount: 31500 }, { lot: 'Lot 4', amount: 31500 }] }
+    render(<CheckPrinting project={{ id: 7, name: 'Tryon Rd' }} costs={[parent]} checks={[{ ...savedCheck, costId: 'maynor', amount: 63000, lot: null }]} />)
+    expect(screen.getByLabelText('Lot for check 1042')).toHaveDisplayValue('Lot 3: $31,500.00 + Lot 4: $31,500.00')
+    fireEvent.change(screen.getByLabelText('Filter check lot'), { target: { value: 'Lot 3' } })
+    expect(screen.getByLabelText('Lot for check 1042')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Filter check lot'), { target: { value: 'Lot 4' } })
+    expect(screen.getByLabelText('Lot for check 1042')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Filter check lot'), { target: { value: 'unassigned' } })
+    expect(screen.queryByLabelText('Lot for check 1042')).not.toBeInTheDocument()
+  })
+
   it('keeps a cancelled print draft and unpaid until printing is explicitly confirmed', async () => {
     window.print = vi.fn()
     const onUpdateStatus = vi.fn()
@@ -867,7 +974,7 @@ describe('CheckPrinting', () => {
     await waitFor(() => expect(window.print).toHaveBeenCalled())
     expect(onUpdateStatus).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Confirm check printed' }))
-    await waitFor(() => expect(onUpdateStatus).toHaveBeenCalledWith(1, 'printed'))
+    await waitFor(() => expect(onUpdateStatus).toHaveBeenCalledWith(1, 'printed', 'draft'))
     await waitFor(() => expect(window.print).toHaveBeenCalled())
     expect(document.body.querySelector(':scope > .print-check-sheet')).toHaveClass('print-page-direct')
     expect(document.body.querySelector(':scope > .print-check-sheet')).toHaveStyle({ '--check-offset-x': '0in', '--check-offset-y': '0in' })

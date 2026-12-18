@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { amountToCheckWords } from './lib/checks'
+import { amountToCheckWords, isCheckPayee, payeeFromCost, resolveCheckPayee } from './lib/checks'
 import { currency } from './lib/currency'
 import { paymentBalance } from './lib/paymentBalance'
 
@@ -252,7 +252,7 @@ function CheckPrinting({ project, checks = emptyList, invoices = emptyList, cost
     if (!initialDraft) return
     const linkedCost = initialDraft.costId ? costs.find((cost) => String(cost.costId) === String(initialDraft.costId)) : null
     const linkedInvoice = initialDraft.invoiceId ? invoices.find((invoice) => Number(invoice.id) === Number(initialDraft.invoiceId)) : null
-    setPayee(initialDraft.payee || '')
+    setPayee(resolveCheckPayee(initialDraft.payee, payeeFromCost(linkedCost) || linkedInvoice?.vendorName, initialDraft.memo))
     const linkedBalance = linkedCost || linkedInvoice ? paymentBalance(linkedCost || linkedInvoice, costs, checks, invoices) : null
     setAmount(linkedBalance ? String(Math.min(Number(initialDraft.amount ?? linkedBalance.remaining), linkedBalance.remaining)) : initialDraft.amount == null ? '' : String(initialDraft.amount))
     setCheckDate(initialDraft.date || today())
@@ -278,6 +278,7 @@ function CheckPrinting({ project, checks = emptyList, invoices = emptyList, cost
   const frequentPayees = useMemo(() => {
     const payees = new Map()
     sortedChecks.forEach((check) => {
+      if (!isCheckPayee(check.payee)) return
       const key = check.payee.trim().toLowerCase()
       const existing = payees.get(key)
       payees.set(key, {
@@ -324,6 +325,15 @@ function CheckPrinting({ project, checks = emptyList, invoices = emptyList, cost
   }
 
   const checkTargetValue = (check) => check.checkType === 'internal_transfer' ? '' : (check.invoiceId ? `invoice:${check.invoiceId}` : (check.costId ? `cost:${check.costId}` : ''))
+  const costForTarget = (value) => {
+    const { invoiceId, costId } = parseAccountingTarget(value)
+    const linkedCostId = costId || invoices.find((invoice) => Number(invoice.id) === invoiceId)?.costId
+    return costs.find((cost) => String(cost.costId) === String(linkedCostId))
+  }
+  const lotsForTarget = (value) => (costForTarget(value)?.lotAllocations || []).filter((allocation) => Number(allocation.amount) > 0)
+  const selectedLotAllocations = lotsForTarget(attachmentTarget)
+  const selectedCost = costForTarget(attachmentTarget)
+  const selectedInvoiceCosts = selectedCost ? costs.filter((cost) => String(cost.parentCostId) === String(selectedCost.costId)) : []
   const documentsForTarget = (value) => {
     const { invoiceId, costId } = parseAccountingTarget(value)
     if (invoiceId) return invoices.find((entry) => Number(entry.id) === Number(invoiceId))?.attachments || []
@@ -339,7 +349,7 @@ function CheckPrinting({ project, checks = emptyList, invoices = emptyList, cost
     const hasDocument = documentsForTarget(target).length > 0
     return (!normalizedSearch || searchText.includes(normalizedSearch))
       && (registerStatus === 'all' || check.status === registerStatus)
-      && (registerLot === 'all' || (registerLot === 'unassigned' ? !check.lot : check.lot === registerLot))
+      && (registerLot === 'all' || (registerLot === 'unassigned' ? !check.lot && lotsForTarget(target).length === 0 : check.lot === registerLot || lotsForTarget(target).some((allocation) => allocation.lot === registerLot)))
       && (registerLink === 'all'
         || (registerLink === 'linked' && hasLink)
         || (registerLink === 'unlinked' && !hasLink && check.checkType !== 'internal_transfer')
@@ -415,17 +425,19 @@ function CheckPrinting({ project, checks = emptyList, invoices = emptyList, cost
   }
   const vendorNameForTarget = (value) => {
     const { invoiceId, costId } = parseAccountingTarget(value)
-    if (invoiceId) return invoices.find((entry) => Number(entry.id) === Number(invoiceId))?.vendorName || payee.trim()
+    if (invoiceId) return invoices.find((entry) => Number(entry.id) === Number(invoiceId))?.vendorName || ''
     if (costId) {
       const cost = costs.find((entry) => String(entry.costId) === String(costId))
-      return (cost?.attachments || []).find((entry) => entry.vendor)?.vendor || payee.trim()
+      return payeeFromCost(cost)
     }
-    return payee.trim()
+    return ''
   }
   const previewTargetDocument = (value) => {
-    const [document] = documentsForTarget(value)
+    const documents = documentsForTarget(value)
+    const [document] = documents
     if (!document || !onOpenDocument) return
-    onOpenDocument(document)
+    if (documents.length > 1) onOpenDocument(document, documents)
+    else onOpenDocument(document)
   }
   const selectedDocuments = documentsForTarget(attachmentTarget)
   const activeTargetChecks = attachmentTarget ? sortedChecks.filter((savedCheck) => (
@@ -476,7 +488,7 @@ function CheckPrinting({ project, checks = emptyList, invoices = emptyList, cost
     if (matchingSavedCheck) {
       return setMessage({ type: 'error', text: `Check #${normalizedCheckNumber} is already saved for ${project.name}. Status: ${matchingSavedCheck.status}. Open the saved check below to continue.` })
     }
-    if (!payee.trim()) return setMessage({ type: 'error', text: 'Enter the person or company being paid.' })
+    if (!isCheckPayee(payee)) return setMessage({ type: 'error', text: 'Enter the person or company being paid. Put the invoice reference in the memo.' })
     if (!Number.isFinite(numericAmount) || numericAmount <= 0) return setMessage({ type: 'error', text: 'Enter a check amount greater than $0.00.' })
     if (!checkDate) return setMessage({ type: 'error', text: 'Select the check date.' })
     if (!accountLabel.trim()) return setMessage({ type: 'error', text: 'Enter a safe account label, such as Bank of America Operating.' })
@@ -502,7 +514,7 @@ function CheckPrinting({ project, checks = emptyList, invoices = emptyList, cost
         destinationAccount: checkType === 'internal_transfer' ? destinationAccount.trim() : '',
         ...(checkType === 'internal_transfer' ? { invoiceId: null, costId: null } : parseAccountingTarget(attachmentTarget)),
         fundedByIncomeId: checkType === 'internal_transfer' ? null : (fundingTarget ? Number(fundingTarget) : null),
-        lot: checkType === 'internal_transfer' ? null : (lotTarget || null),
+        lot: checkType === 'internal_transfer' || selectedLotAllocations.length > 1 ? null : (selectedLotAllocations[0]?.lot || lotTarget || null),
       }
       const saved = editingCheckId
         ? await onUpdateCheck(editingCheckId, payload)
@@ -535,6 +547,7 @@ function CheckPrinting({ project, checks = emptyList, invoices = emptyList, cost
 
   const printCheck = async (check) => {
     setMessage(null)
+    if (!isCheckPayee(check.payee)) return setMessage({ type: 'error', text: 'This check needs a valid payee. Edit the payee before printing.' })
     if (!validatePrintOffset()) return
     try {
       setPrintingTemplateSheet(false)
@@ -548,14 +561,15 @@ function CheckPrinting({ project, checks = emptyList, invoices = emptyList, cost
     }
   }
 
-  const confirmCheckPrinted = async () => {
-    if (!pendingPrintConfirmation || confirmingPrint) return
+  const confirmCheckPrinted = async (check) => {
+    if (!check || !onUpdateStatus || confirmingPrint) return
+    if (!isCheckPayee(check.payee)) return setMessage({ type: 'error', text: 'This check needs a valid payee. Edit the payee before marking it printed.' })
     setConfirmingPrint(true)
     try {
-      const saved = await onUpdateStatus(pendingPrintConfirmation.id, 'printed')
+      const saved = await onUpdateStatus(check.id, 'printed', check.status)
       if (viewingCheck?.id === saved.id) setViewingCheck(saved)
-      setPrintingCheck(saved)
-      setPendingPrintConfirmation(null)
+      setPrintingCheck((current) => current?.id === saved.id ? saved : current)
+      setPendingPrintConfirmation((current) => current?.id === saved.id ? null : current)
       setMessage({ type: 'success', text: `Check #${saved.checkNumber} confirmed printed.` })
     } catch (error) {
       setMessage({ type: 'error', text: `Print confirmation could not be saved: ${errorMessage(error)}` })
@@ -754,16 +768,17 @@ function CheckPrinting({ project, checks = emptyList, invoices = emptyList, cost
     setAttachmentTarget(value)
     const balance = balanceForTarget(value, editingCheckId)
     if (balance && !editingCheckId && !amount.trim()) setAmount(String(balance.remaining))
+    if (!isCheckPayee(payee)) {
+      const suggestedPayee = resolveCheckPayee(payee, vendorNameForTarget(value), memo)
+      if (suggestedPayee) setPayee(suggestedPayee)
+    }
     const { invoiceId, costId } = parseAccountingTarget(value)
     if (invoiceId) {
       const invoice = invoices.find((entry) => Number(entry.id) === invoiceId)
-      if (!payee.trim() && invoice?.vendorName) setPayee(invoice.vendorName)
       if (!memo.trim()) setMemo(invoiceMemo(invoice))
       if (!mailingAddress.trim() && (invoice?.vendorMailingAddress || invoice?.mailingAddress)) setMailingAddress(invoice.vendorMailingAddress || invoice.mailingAddress)
     } else if (costId) {
       const cost = costs.find((entry) => String(entry.costId) === String(costId))
-      const attachment = (cost?.attachments || []).find((entry) => entry.vendor)
-      if (!payee.trim() && attachment?.vendor) setPayee(attachment.vendor)
       if (!memo.trim()) setMemo(costMemo(cost))
       if (!mailingAddress.trim()) setMailingAddress(costMailingAddress(cost))
     }
@@ -788,7 +803,7 @@ function CheckPrinting({ project, checks = emptyList, invoices = emptyList, cost
         setExtractingVendorAddress(true)
         setMessage({ type: 'success', text: 'Reading the vendor mailing address from the attached invoice…' })
         try {
-          address = await onExtractVendorAddress(document, vendorNameForTarget(attachmentTarget))
+          address = await onExtractVendorAddress(document, vendorNameForTarget(attachmentTarget) || payee.trim())
         } catch (error) {
           setMessage({ type: 'error', text: `The invoice address could not be analyzed: ${errorMessage(error)}` })
           return
@@ -802,7 +817,7 @@ function CheckPrinting({ project, checks = emptyList, invoices = emptyList, cost
       return
     }
     setMailingAddress(address)
-    const vendorName = vendorNameForTarget(attachmentTarget)
+    const vendorName = resolveCheckPayee('', vendorNameForTarget(attachmentTarget), memo) || (isCheckPayee(payee) ? payee.trim() : '')
     if (onSaveVendorAddress && vendorName) {
       try {
         await onSaveVendorAddress({ name: vendorName, mailingAddress: address })
@@ -869,7 +884,7 @@ function CheckPrinting({ project, checks = emptyList, invoices = emptyList, cost
     setEditingCheckId(check.id)
     setOriginalCheckNumber(String(check.checkNumber || ''))
     setCheckNumber(String(check.checkNumber || ''))
-    setPayee(check.payee || '')
+    setPayee(resolveCheckPayee(check.payee, vendorNameForTarget(checkTargetValue(check)), check.memo))
     setAmount(check.amount == null ? '' : String(check.amount))
     setCheckDate(check.date || today())
     setMemo(check.memo || '')
@@ -906,8 +921,8 @@ function CheckPrinting({ project, checks = emptyList, invoices = emptyList, cost
     const envelope = check
       ? { ...check, mailingAddress: mailingAddressForCheck(check) }
       : { payee, mailingAddress }
-    if (!String(envelope.payee || '').trim()) {
-      setMessage({ type: 'error', text: 'Enter the payee before printing an envelope.' })
+    if (!isCheckPayee(envelope.payee)) {
+      setMessage({ type: 'error', text: 'Enter a valid payee before printing an envelope.' })
       return
     }
 
@@ -927,7 +942,7 @@ function CheckPrinting({ project, checks = emptyList, invoices = emptyList, cost
           setPreparingEnvelope(true)
           setMessage({ type: 'success', text: 'Reading the vendor mailing address from the attached invoice…' })
           try {
-            resolvedAddress = String(await onExtractVendorAddress(document, vendorNameForTarget(targetValue)) || '').trim()
+            resolvedAddress = String(await onExtractVendorAddress(document, vendorNameForTarget(targetValue) || payee.trim()) || '').trim()
           } catch (error) {
             setMessage({ type: 'error', text: `The invoice address could not be analyzed: ${errorMessage(error)}` })
           } finally {
@@ -1162,11 +1177,20 @@ function CheckPrinting({ project, checks = emptyList, invoices = emptyList, cost
             </select>
           </label> : null}
           {checkType !== 'internal_transfer' ? <label className="wide-field">Which lot is this for
-            <select aria-label="Check job lot" value={lotTarget} onChange={(event) => setLotTarget(event.target.value)}>
-              <option value="">Not lot-specific</option>
+            <select aria-label="Check job lot" disabled={selectedLotAllocations.length > 1} value={selectedLotAllocations.length > 1 ? '' : selectedLotAllocations[0]?.lot || lotTarget} onChange={(event) => setLotTarget(event.target.value)}>
+              <option value="">{selectedLotAllocations.length > 1 ? `Multiple lots — ${selectedLotAllocations.map((allocation) => allocation.lot).join(' + ')} (from invoices)` : 'Not lot-specific'}</option>
               {jobLots.map((lot) => <option key={lot} value={lot}>{lot}</option>)}
             </select>
           </label> : null}
+          {checkType !== 'internal_transfer' && selectedLotAllocations.length ? <section className="check-invoice-allocation wide-field" aria-label="Invoice and lot allocations">
+            <strong>{selectedInvoiceCosts.length > 1 ? `${selectedInvoiceCosts.length} ${selectedInvoiceCosts.every((cost) => /invoice/i.test(cost.name)) ? 'separate invoices' : 'cost items'} · One combined check` : 'Lot allocation'}</strong>
+            <div className="check-lot-totals">{selectedLotAllocations.map((allocation) => <span key={allocation.lot}>{allocation.lot}: <strong>{currency.format(allocation.amount)}</strong></span>)}</div>
+            {selectedInvoiceCosts.length ? <ul>{selectedInvoiceCosts.map((invoice) => <li key={invoice.costId}>
+              <div><strong>{invoice.name}</strong><small>{invoice.lotAllocations?.map((allocation) => allocation.lot).join(', ') || 'Lot not assigned'} · {currency.format(invoice.amount)}</small></div>
+              {onOpenDocument && invoice.attachments?.some((attachment) => attachment.storagePath) ? <button type="button" className="secondary-button" onClick={() => previewTargetDocument(`cost:${invoice.costId}`)}>View invoice</button> : null}
+            </li>)}</ul> : null}
+            {selectedInvoiceCosts.length > 1 ? <small>Each invoice keeps its own lot and file. The combined check pays this group once.</small> : null}
+          </section> : null}
           {amount && Number(amount) > 0 ? <div className="check-words-preview wide-field"><span>Amount in words</span><strong>{amountToCheckWords(amount)}</strong></div> : null}
           {message ? <p className={message.type === 'error' ? 'validation-error wide-field' : 'wide-field'} role={message.type === 'error' ? 'alert' : 'status'}>{message.text}</p> : null}
           {matchingSavedCheck ? <div className="wide-field">
@@ -1190,7 +1214,7 @@ function CheckPrinting({ project, checks = emptyList, invoices = emptyList, cost
           <strong>Did check #{pendingPrintConfirmation.checkNumber} print successfully?</strong>
           <span>Its status stays {pendingPrintConfirmation.status} until you confirm the paper check printed.</span>
           <div className="button-row">
-            <button type="button" className="action-button" disabled={confirmingPrint} onClick={confirmCheckPrinted}>{confirmingPrint ? 'Saving…' : 'Confirm check printed'}</button>
+            <button type="button" className="action-button" disabled={confirmingPrint} onClick={() => confirmCheckPrinted(pendingPrintConfirmation)}>{confirmingPrint ? 'Saving…' : 'Confirm check printed'}</button>
             <button type="button" className="secondary-button" disabled={confirmingPrint} onClick={() => { setPendingPrintConfirmation(null); setPrintingCheck(null) }}>Did not print / Cancelled</button>
           </div>
         </div> : null}
@@ -1305,7 +1329,7 @@ function CheckPrinting({ project, checks = emptyList, invoices = emptyList, cost
                     <span>{activeChecks.length} active check{activeChecks.length === 1 ? '' : 's'} · {currency.format(paid)} paid</span>
                   </div>
                   <div className="button-row">
-                    {documents.length && onOpenDocument ? <button type="button" className="secondary-button" onClick={() => onOpenDocument(documents[0])}>Preview invoice</button> : null}
+                    {documents.length && onOpenDocument ? <button type="button" className="secondary-button" onClick={() => documents.length > 1 ? onOpenDocument(documents[0], documents) : onOpenDocument(documents[0])}>Preview invoice{documents.length > 1 ? ` (${documents.length})` : ''}</button> : null}
                     {onAttachInvoice ? <label className="secondary-button coverage-upload">{invoiceUpload === (cost.costId || cost.id) ? 'Uploading…' : 'Add invoice'}<input aria-label={`Add invoice for ${cost.name}`} type="file" accept="application/pdf,image/*" disabled={invoiceUpload != null} onChange={(event) => attachInvoice(cost, event)} /></label> : null}
                     {onEditCost ? <button type="button" className="secondary-button" onClick={() => onEditCost(cost.costId || cost.id)}>Edit cost</button> : null}
                   </div>
@@ -1349,8 +1373,8 @@ function CheckPrinting({ project, checks = emptyList, invoices = emptyList, cost
               </select>
             </label> : null}
             {check.checkType !== 'internal_transfer' ? <label className="check-register-attachment">Lot
-              <select aria-label={`Lot for check ${check.checkNumber}`} value={check.lot || ''} disabled={lotCheckId === check.id} onChange={(event) => changeCheckLot(check, event.target.value)}>
-                <option value="">Not lot-specific</option>
+              <select aria-label={`Lot for check ${check.checkNumber}`} value={lotsForTarget(checkTargetValue(check)).length > 1 ? '' : check.lot || ''} disabled={lotCheckId === check.id || lotsForTarget(checkTargetValue(check)).length > 1} onChange={(event) => changeCheckLot(check, event.target.value)}>
+                <option value="">{lotsForTarget(checkTargetValue(check)).length > 1 ? lotsForTarget(checkTargetValue(check)).map((allocation) => `${allocation.lot}: ${currency.format(allocation.amount)}`).join(' + ') : 'Not lot-specific'}</option>
                 {jobLots.map((lot) => <option key={lot} value={lot}>{lot}</option>)}
               </select>
             </label> : null}
@@ -1360,6 +1384,7 @@ function CheckPrinting({ project, checks = emptyList, invoices = emptyList, cost
               <button type="button" className="secondary-button" onClick={() => editSavedCheck(check)}>Edit</button>
               {check.checkType !== 'internal_transfer' ? <button type="button" className="secondary-button" disabled={preparingEnvelope} onClick={() => printEnvelope(check)}>{preparingEnvelope ? 'Reading address…' : 'Envelope'}</button> : null}
               {check.checkType !== 'internal_transfer' ? <button type="button" className="secondary-button" onClick={() => printPaidInvoice(check)}>Paid invoice</button> : null}
+              {check.status === 'draft' && onUpdateStatus ? <button type="button" className="secondary-button" disabled={confirmingPrint} onClick={() => confirmCheckPrinted(check)}>Mark as printed</button> : null}
               {check.status !== 'voided' ? <button type="button" className="action-button" onClick={() => printCheck(check)}>{check.status === 'printed' ? 'Reprint' : 'Print'}</button> : null}
               {check.status === 'voided' && viewingCheck?.id !== check.id && pendingVoidedReprintId !== check.id ? <button type="button" className="secondary-button" onClick={() => setPendingVoidedReprintId(check.id)}>Reprint voided check</button> : null}
               {check.status !== 'voided' && pendingVoidCheckId !== check.id ? <button type="button" className="danger-button" onClick={() => setPendingVoidCheckId(check.id)}>Void</button> : null}

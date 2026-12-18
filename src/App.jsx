@@ -207,6 +207,7 @@ function App({ accessProfile = null, authUser = null, onSignOut = null, onUpdate
   const [squaringCostId, setSquaringCostId] = useState(null)
   const [overviewCostMessage, setOverviewCostMessage] = useState(null)
   const [overviewPreviewAttachment, setOverviewPreviewAttachment] = useState(null)
+  const [overviewPreviewDocuments, setOverviewPreviewDocuments] = useState([])
   const [paidInvoicePreview, setPaidInvoicePreview] = useState(null)
   const [pendingCheckDraft, setPendingCheckDraft] = useState(null)
   const [showAccountSecurity, setShowAccountSecurity] = useState(false)
@@ -1085,7 +1086,8 @@ function App({ accessProfile = null, authUser = null, onSignOut = null, onUpdate
     return saved
   }
 
-  const handleOpenCostDocument = async (attachment) => {
+  const handleOpenCostDocument = async (attachment, documents = []) => {
+    setOverviewPreviewDocuments(documents)
     setOverviewPreviewAttachment(attachment)
   }
 
@@ -1280,9 +1282,9 @@ function App({ accessProfile = null, authUser = null, onSignOut = null, onUpdate
     return saved
   }
 
-  const handleProjectCheckStatus = async (checkId, status) => {
+  const handleProjectCheckStatus = async (checkId, status, expectedStatus) => {
     if (!persistenceEnabled) throw new Error('Sign in before changing a check')
-    const saved = await updateProjectCheckStatus(checkId, status)
+    const saved = await updateProjectCheckStatus(checkId, status, expectedStatus)
     setProjectChecks((current) => current.map((check) => check.id === checkId ? saved : check))
     return saved
   }
@@ -1598,6 +1600,7 @@ function App({ accessProfile = null, authUser = null, onSignOut = null, onUpdate
         />
         {overviewPreviewAttachment ? <AttachmentPreviewModal
           attachment={overviewPreviewAttachment}
+          attachments={overviewPreviewDocuments}
           onClose={() => setOverviewPreviewAttachment(null)}
           onGetUrl={createDocumentSignedUrl}
           onDownload={handleDownloadCostDocument}
@@ -1979,7 +1982,7 @@ function App({ accessProfile = null, authUser = null, onSignOut = null, onUpdate
                     {cost.attachments.map((attachment) => <div key={attachment.documentId || attachment.id || attachment.storagePath}>
                       <span>{attachment.name}</span>
                       <div className="button-row">
-                        <button type="button" className="secondary-button" onClick={() => setOverviewPreviewAttachment(attachment)}>Preview</button>
+                        <button type="button" className="secondary-button" onClick={() => handleOpenCostDocument(attachment)}>Preview</button>
                         <button type="button" className="secondary-button" onClick={() => handleDownloadCostDocument(attachment)}>Download</button>
                       </div>
                     </div>)}
@@ -2446,6 +2449,7 @@ function App({ accessProfile = null, authUser = null, onSignOut = null, onUpdate
 
       {overviewPreviewAttachment ? <AttachmentPreviewModal
         attachment={overviewPreviewAttachment}
+        attachments={overviewPreviewDocuments}
         onClose={() => setOverviewPreviewAttachment(null)}
         onGetUrl={createDocumentSignedUrl}
         onDownload={handleDownloadCostDocument}

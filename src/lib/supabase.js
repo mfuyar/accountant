@@ -579,16 +579,19 @@ export async function saveProjectCheck(check) {
   return normalizeProjectCheck(data)
 }
 
-export async function updateProjectCheckStatus(checkId, status) {
+export async function updateProjectCheckStatus(checkId, status, expectedStatus) {
   if (!supabase) throw new Error('Supabase is not configured')
   const now = new Date().toISOString()
-  const { data, error } = await supabase.from('project_checks').update({
+  let query = supabase.from('project_checks').update({
     status,
     printed_at: status === 'printed' ? now : undefined,
     voided_at: status === 'voided' ? now : undefined,
     updated_at: now,
-  }).eq('id', checkId).select('*').single()
+  }).eq('id', checkId)
+  if (expectedStatus) query = query.eq('status', expectedStatus)
+  const { data, error } = await query.select('*').maybeSingle()
   if (error) throw error
+  if (!data) throw new Error('The check status could not be updated. Refresh the register and try again.')
   return normalizeProjectCheck(data)
 }
 
